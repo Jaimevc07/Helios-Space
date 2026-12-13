@@ -129,37 +129,41 @@ mod imp {
         APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: hwnd, ..Default::default() }
     }
 
+    /// Every AppBar request goes to Explorer's taskbar, never to Helios' own "Shell_TrayWnd" (tray.rs): sent
+    /// there, Helios' requests were lost and the top bars reserved nothing (maximized windows went under them).
+    fn abm(msg: u32, d: &mut APPBARDATA) -> usize {
+        crate::tray::explorer_first(|| unsafe { SHAppBarMessage(msg, d) })
+    }
+
     fn taskbar_state() -> u32 {
         let mut d = abd(HWND::default());
-        unsafe { SHAppBarMessage(ABM_GETSTATE, &mut d) as u32 }
+        abm(ABM_GETSTATE, &mut d) as u32
     }
 
     fn set_taskbar_state(state: u32) {
         let Some(tray) = taskbars().into_iter().next() else { return };
         let mut d = abd(tray);
         d.lParam = LPARAM(state as isize);
-        unsafe { SHAppBarMessage(ABM_SETSTATE, &mut d) };
+        abm(ABM_SETSTATE, &mut d);
     }
 
     fn remove_appbar(hwnd: isize) {
         let mut d = abd(HWND(hwnd as *mut _));
-        unsafe { SHAppBarMessage(ABM_REMOVE, &mut d) };
+        abm(ABM_REMOVE, &mut d);
     }
 
     /// Reserve the top bar's height at the top of its monitor: Explorer shrinks that monitor's work area.
     fn place_appbar(b: &Bar, first: bool) {
-        unsafe {
-            let mut d = abd(HWND(b.hwnd as *mut _));
-            if first {
-                d.uCallbackMessage = WM_APP + 1;
-                SHAppBarMessage(ABM_NEW, &mut d);
-            }
-            d.uEdge = ABE_TOP;
-            d.rc = RECT { left: b.x, top: b.y, right: b.x + b.w, bottom: b.y + b.px };
-            SHAppBarMessage(ABM_QUERYPOS, &mut d);
-            d.rc.bottom = d.rc.top + b.px;
-            SHAppBarMessage(ABM_SETPOS, &mut d);
+        let mut d = abd(HWND(b.hwnd as *mut _));
+        if first {
+            d.uCallbackMessage = WM_APP + 1;
+            abm(ABM_NEW, &mut d);
         }
+        d.uEdge = ABE_TOP;
+        d.rc = RECT { left: b.x, top: b.y, right: b.x + b.w, bottom: b.y + b.px };
+        abm(ABM_QUERYPOS, &mut d);
+        d.rc.bottom = d.rc.top + b.px;
+        abm(ABM_SETPOS, &mut d);
     }
 
     /// Register / move every bar, and remove the AppBars of bars that are gone (monitor unplugged).

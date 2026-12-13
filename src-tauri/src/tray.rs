@@ -35,7 +35,7 @@ pub fn tray_click<R: Runtime>(app: AppHandle<R>, id: String, button: String) -> 
 }
 
 #[cfg(windows)]
-pub use imp::{is_own_hwnd, own_broadcast, start};
+pub use imp::{explorer_first, is_own_hwnd, own_broadcast, start};
 
 #[cfg(not(windows))]
 pub fn start() {}
@@ -43,12 +43,16 @@ pub fn start() {}
 pub fn own_broadcast() -> bool {
     false
 }
+#[cfg(not(windows))]
+pub fn explorer_first<T>(f: impl FnOnce() -> T) -> T {
+    f()
+}
 
 #[cfg(windows)]
 mod imp {
     use super::TrayItem;
     use base64::Engine;
-    use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
     use tauri::{AppHandle, Runtime};
@@ -60,9 +64,9 @@ mod imp {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowExW, FindWindowW, GetCursorPos,
-        GetIconInfo, GetMessageW, GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST, ICONINFO, IsWindow, MSG,
+        GetIconInfo, GetMessageW, GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_MESSAGE, HWND_TOPMOST, ICONINFO, IsWindow, MSG,
         PostMessageW, RegisterClassW, RegisterWindowMessageW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SendMessageTimeoutW, SendNotifyMessageW, SetTimer, SetWindowPos, TranslateMessage, WM_CONTEXTMENU,
+        SendMessageTimeoutW, SendNotifyMessageW, SetParent, SetTimer, SetWindowPos, TranslateMessage, WM_CONTEXTMENU,
         WM_COPYDATA, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER,
         WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
@@ -303,8 +307,40 @@ mod imp {
         }
     }
 
+    /// While Helios itself talks to Explorer about its top bars (taskbar.rs), our window steps aside.
+    static STEPPED_ASIDE: AtomicBool = AtomicBool::new(false);
+    static ASIDE_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Run `f` with Explorer's taskbar the one found by FindWindow("Shell_TrayWnd"). `SHAppBarMessage` sends
+    /// to that window; when it found ours, Helios' own requests (reserve the top bar's height) never took
+    /// effect — maximized windows went under the top bar. Requests from other programs are fine either way.
+    /// Icons changed during these few milliseconds go to Explorer only.
+    pub fn explorer_first<T>(f: impl FnOnce() -> T) -> T {
+        let own = OWN.load(Ordering::SeqCst);
+        if own == 0 {
+            return f();
+        }
+        let _guard = ASIDE_LOCK.lock().unwrap();
+        let h = HWND(own as *mut _);
+        STEPPED_ASIDE.store(true, Ordering::SeqCst);
+        // A message-only window is never found by FindWindow (z-order tricks were not enough: at startup
+        // Explorer's taskbar is not always above us).
+        unsafe {
+            let _ = SetParent(h, Some(HWND_MESSAGE));
+        }
+        let out = f();
+        unsafe {
+            let _ = SetParent(h, None); // a top-level window again
+        }
+        STEPPED_ASIDE.store(false, Ordering::SeqCst);
+        keep_first(h);
+        out
+    }
     /// FindWindow("Shell_TrayWnd") must keep finding us before Explorer's taskbar.
     fn keep_first(hwnd: HWND) {
+        if STEPPED_ASIDE.load(Ordering::SeqCst) {
+            return;
+        }
         unsafe {
             if FindWindowW(w!("Shell_TrayWnd"), None).ok() != Some(hwnd) {
                 let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
