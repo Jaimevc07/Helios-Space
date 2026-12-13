@@ -1,6 +1,6 @@
 [package]
 name = "helios"
-version = "0.1.0"
+version = "0.1.1"
 description = "Helios — escritorio alternativo para Windows"
 authors = ["Sol&Cielo Tecnología"]
 edition = "2024"
