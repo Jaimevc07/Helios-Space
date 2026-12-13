@@ -1,0 +1,67 @@
+# Builds Helios for Windows and publishes it as a GitHub Release:
+#   - Helios-Instalador-<v>.exe  → the branded installer (what people download)
+#   - Helios_<v>_x64-setup.exe / .msi → the plain installers
+#   - latest.json + .sig          → what installed copies read to update themselves
+#
+# Run it by pushing a tag (git tag v0.1.0 && git push origin v0.1.0) or from the Actions tab ("Run workflow").
+# The tag must match the version in package.json.
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            ./src-tauri -> target
+            ./setup/src-tauri -> target
+
+      - run: npm ci
+
+      - run: npm test
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the update so installed copies accept it (Settings → Secrets and variables → Actions).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: Helios v__VERSION__
+          releaseBody: |
+            Descarga **Helios-Instalador-….exe** e instálalo.
+            Si ya tienes Helios, se actualiza solo: botón de apagar → «Actualizar».
+          includeUpdaterJson: true
+          releaseDraft: false
+          prerelease: false
+
+      # Branded installer (setup/) wrapping the NSIS installer built above.
+      - name: Build branded installer
+        run: npm run build:setup
+
+      - name: Upload branded installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          gh release upload "v$v" "src-tauri/target/release/bundle/setup/Helios-Instalador-$v.exe" --clobber

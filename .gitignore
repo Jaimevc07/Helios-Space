@@ -1,0 +1,22 @@
+node_modules
+dist
+*.local
+*.log
+
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+
+src-tauri/target
+src-tauri/gen
+
+# Private: internal notes and local previews (public repo)
+.celeste/
+preview/
+
+# Branded installer (setup/) build output
+dist-setup
+setup/src-tauri/target
+setup/src-tauri/gen
+scripts/brand/out
