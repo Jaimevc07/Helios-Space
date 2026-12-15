@@ -6,7 +6,7 @@
 //! - It ends when everything is really there: each top bar, dock and widget page reports it has painted
 //!   (`shell_ready`). At least `MIN` on screen so it never just flickers; at most `MAX`, so a page that never
 //!   reports cannot leave the veil up.
-//! - It never gets in the way: click-through, never takes focus, Ctrl+Alt+Q still quits.
+//! - It never gets in the way: click-through, never takes focus.
 
 use serde::Serialize;
 use std::collections::HashSet;
@@ -77,6 +77,22 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let app = app.clone();
     std::thread::spawn(move || watch(app));
     Ok(())
+}
+
+/// The desktop wallpaper, small (it is shown heavily blurred behind the logo): a PNG data URL, or None for a
+/// plain colour background / when it cannot be read (the page keeps its dark veil).
+#[tauri::command]
+pub async fn splash_wallpaper() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(windows)]
+        let path = imp::wallpaper_file()?;
+        #[cfg(not(windows))]
+        let path: String = None?;
+        crate::apps::thumbnail(&path, 640).ok()
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// A top bar, dock or widget page has painted.
@@ -151,8 +167,39 @@ fn watch<R: Runtime>(app: AppHandle<R>) {
 
 #[cfg(windows)]
 mod imp {
+    use std::path::{Path, PathBuf};
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HWND_TOPMOST, SPI_GETDESKWALLPAPER, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        SetWindowPos, SystemParametersInfoW,
+    };
+
+    /// The wallpaper as a file the shell can make a thumbnail of. Windows often keeps it as
+    /// "TranscodedWallpaper" (no extension: the shell would not know its format), so that one is copied to a
+    /// temporary file with the right extension, guessed from its first bytes.
+    pub fn wallpaper_file() -> Option<String> {
+        let mut buf = [0u16; 520];
+        unsafe {
+            let _ = SystemParametersInfoW(SPI_GETDESKWALLPAPER, buf.len() as u32, Some(buf.as_mut_ptr() as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        }
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let set = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
+        let transcoded = dirs::config_dir()?.join(r"Microsoft\Windows\Themes\TranscodedWallpaper");
+        let path = [set, transcoded].into_iter().find(|p| p.is_file())?;
+        if path.extension().is_some() {
+            return Some(path.to_string_lossy().into_owned());
+        }
+        let bytes = std::fs::read(&path).ok()?;
+        let ext = match bytes.get(..4)? {
+            [0xFF, 0xD8, ..] => "jpg",
+            [0x89, b'P', b'N', b'G'] => "png",
+            [b'B', b'M', ..] => "bmp",
+            _ => return None,
+        };
+        let tmp = std::env::temp_dir().join(format!("helios-wallpaper.{ext}"));
+        std::fs::write(&tmp, &bytes).ok()?;
+        Some(Path::new(&tmp).to_string_lossy().into_owned())
+    }
 
     pub fn keep_on_top(raw: isize) {
         unsafe {

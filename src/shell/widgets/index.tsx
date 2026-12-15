@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "../../lib/api";
 import type { WidgetKind } from "../../lib/widgets";
 import { BatteryWidget } from "./BatteryWidget";
+import { ClockWidget } from "./ClockWidget";
 import { BrightnessWidget, SoundWidget } from "./ControlWidgets";
 import { InternetWidget } from "./InternetWidget";
 import { NotesWidget, TodoWidget } from "./NoteWidgets";
@@ -12,6 +13,7 @@ import { useReportPainted } from "../Splash";
 import { WidgetContext } from "./WidgetFrame";
 
 const WIDGETS: Record<WidgetKind, () => ReactNode> = {
+  clock: () => <ClockWidget />,
   battery: () => <BatteryWidget />,
   sound: () => <SoundWidget />,
   brightness: () => <BrightnessWidget />,

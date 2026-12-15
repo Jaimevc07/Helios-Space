@@ -12,13 +12,15 @@ import { useReportPainted } from "./Splash";
 export function DockWindow() {
   // Auto-hide (decided in Rust): slid down, only a sliver of the dock shows.
   const [hidden, setHidden] = useState(false);
+  // An app is behind the dock (Rust): no wallpaper glass then, a plain dark tint.
+  const [overApp, setOverApp] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useReportPainted();
 
   useEffect(() => {
     document.documentElement.classList.add("dock-page");
-    const un = listen<boolean>("dock-autohide", (e) => setHidden(e.payload));
-    return () => void un.then((f) => f());
+    const uns = [listen<boolean>("dock-autohide", (e) => setHidden(e.payload)), listen<boolean>("dock-over-app", (e) => setOverApp(e.payload))];
+    return () => uns.forEach((u) => void u.then((f) => f()));
   }, []);
 
   // Report the dock's rect (plus a small margin) so only that area catches the mouse — where it sits when shown,
@@ -47,8 +49,8 @@ export function DockWindow() {
   }, []);
 
   return (
-    <div ref={ref} className={`dock-host ${hidden ? "hidden" : ""}`}>
-      <Dock />
+    <div ref={ref} className={`dock-host ${hidden ? "hidden" : ""} ${overApp ? "over-app" : ""}`}>
+      <Dock glass />
     </div>
   );
 }

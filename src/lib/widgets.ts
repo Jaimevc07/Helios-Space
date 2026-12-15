@@ -1,22 +1,27 @@
 /** Desktop widgets: registry and the pure logic behind them (timer, to-do list, network speed). */
 
 /** Every widget, in gallery order (must match KINDS in src-tauri/src/widget.rs). */
-export const WIDGET_KINDS = ["battery", "sound", "brightness", "internet", "weather", "timer", "todo", "notes"] as const;
+export const WIDGET_KINDS = ["clock", "battery", "sound", "brightness", "internet", "weather", "timer", "todo", "notes"] as const;
 export type WidgetKind = (typeof WIDGET_KINDS)[number];
 
-/** Card size in CSS px (must match `size` in src-tauri/src/widget.rs: each widget window is exactly its card). */
+/**
+ * Card size in CSS px: whole grid cells, like a phone (small 1×1, battery 2×1, to-do and notes 2×2). Must match
+ * `size` in src-tauri/src/widget_layout.rs: each widget window is exactly its card.
+ */
 export const WIDGET_SIZES: Record<WidgetKind, { w: number; h: number }> = {
-  battery: { w: 310, h: 114 },
+  clock: { w: 310, h: 149 }, // its default style; the clock sizes itself by style (lib/clock.ts)
+  battery: { w: 310, h: 149 },
   sound: { w: 149, h: 149 },
   brightness: { w: 149, h: 149 },
   internet: { w: 149, h: 149 },
   weather: { w: 149, h: 149 },
   timer: { w: 149, h: 149 },
-  todo: { w: 310, h: 220 },
-  notes: { w: 310, h: 220 },
+  todo: { w: 310, h: 310 },
+  notes: { w: 310, h: 310 },
 };
 
 export const WIDGET_NAMES: Record<WidgetKind, string> = {
+  clock: "Reloj",
   battery: "Baterías",
   sound: "Sonido",
   brightness: "Brillo",

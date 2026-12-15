@@ -104,6 +104,8 @@ pub fn ensure_topbar<R: Runtime>(app: &AppHandle<R>, label: &str, monitor: &taur
         Some(w) => w,
         None => WebviewWindowBuilder::new(app, label, WebviewUrl::default())
             .title("Helios Top Bar")
+            // Transparent: the page draws frosted glass (the wallpaper behind it, blurred).
+            .transparent(true)
             .decorations(false)
             .shadow(false)
             .resizable(false)
@@ -424,6 +426,9 @@ pub(crate) mod imp {
                 if want != shown || tick % 33 == 0 {
                     shown = want;
                     let _ = app.emit_to(LABEL, "dock-autohide", !shown);
+                    // An app is behind the dock: its glass must not show the wallpaper (the page switches to a
+                    // plain dark tint, like the Windows taskbar over apps).
+                    let _ = app.emit_to(LABEL, "dock-over-app", overlap);
                 }
                 // Click-through everywhere except over the (shown) dock. Set every tick: cheap, and it also undoes
                 // Tauri re-applying its own window styles.

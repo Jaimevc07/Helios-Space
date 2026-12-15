@@ -431,7 +431,6 @@ export function PowerCard() {
         ))}
       </div>
       <ErrorLine text={error} />
-      <small className="pw-hint">Ctrl+Alt+Q también sale de Helios</small>
       <UpdateRow />
     </div>
   );

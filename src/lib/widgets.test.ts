@@ -90,8 +90,14 @@ describe("tareas", () => {
 describe("registro de widgets", () => {
   it("cada widget tiene tamaño (debe coincidir con widget.rs)", () => {
     for (const k of WIDGET_KINDS) expect(WIDGET_SIZES[k]).toBeDefined();
-    expect(WIDGET_SIZES.battery).toEqual({ w: 310, h: 114 });
+    expect(WIDGET_SIZES.battery).toEqual({ w: 310, h: 149 });
     expect(WIDGET_SIZES.sound).toEqual({ w: 149, h: 149 });
-    expect(WIDGET_SIZES.notes).toEqual({ w: 310, h: 220 });
+    expect(WIDGET_SIZES.notes).toEqual({ w: 310, h: 310 });
+    // Whole grid cells (149 px + 12 px gaps), like widget_layout.rs.
+    for (const k of WIDGET_KINDS) {
+      const { w, h } = WIDGET_SIZES[k];
+      expect([149, 310]).toContain(w);
+      expect([149, 310]).toContain(h);
+    }
   });
 });

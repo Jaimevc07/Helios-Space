@@ -153,14 +153,28 @@ html.dock-page, html.dock-page body, html.dock-page #root { background: transpar
 .dock-host.hidden { transform: translateY(70px); transition-duration: .4s; }
 .dock-host.hidden .dock { box-shadow: 0 -2px 10px rgba(0, 0, 0, .35); background: rgba(48, 48, 54, .92); border-color: rgba(var(--ink), .28); }
 .dock-host.hidden .dock-tip { display: none; }
+/* Its own window over the desktop: frosted glass of the wallpaper (WallGlass in Dock); a CSS backdrop blur cannot
+   see through a transparent window. Auto-hidden, the plain brighter edge instead. */
+html.dock-page .dock { backdrop-filter: none; background: rgba(14, 16, 24, .3); border-color: rgba(255, 255, 255, .12); }
+.dock-host.hidden .dock .wg { opacity: 0; }
+/* An app behind the dock: the wallpaper glass would be a lie there; a dark tint like the Windows taskbar's. */
+.dock-host.over-app .dock .wg { opacity: 0; }
+html.dock-page .dock-host.over-app .dock { background: rgba(26, 28, 34, .9); border-color: rgba(255, 255, 255, .14); }
 
 /* Top bar window (desktop mode): the bar fills the whole window, solid since nothing is behind it to blur. */
-html.topbar-page, html.topbar-page body, html.topbar-page #root { height: 100%; background: #111318; }
-html.topbar-page .topbar { height: 100%; background: linear-gradient(180deg, #15171d, #101217); }
+/* The top bar's own window: transparent, frosted glass over the wallpaper (WallGlass in TopBarWindow). */
+html.topbar-page, html.topbar-page body, html.topbar-page #root { height: 100%; background: transparent; }
+html.topbar-page #root { position: relative; isolation: isolate; }
+html.topbar-page .topbar { height: 100%; background: transparent; backdrop-filter: none; border-bottom-color: rgba(255, 255, 255, .08); }
+.topbar-glass { border-radius: 0; }
 
 /* ───────────── Quick settings cards (flyout window) ───────────── */
 
 html.flyout-page, html.flyout-page body, html.flyout-page #root { background: transparent; height: auto; overflow: hidden; }
+/* The card window has Windows' blur behind it (a real blur of whatever is behind: apps or the wallpaper, see
+   flyout.rs), so the card is a translucent tint over it, with the window's rounded corners (Windows rounds them
+   at 8 px). */
+html.flyout-page .qc { background: rgba(16, 18, 24, .42); border-radius: 8px; border-color: rgba(255, 255, 255, .12); animation: none; }
 .qc-host { padding: 0; }
 .qc {
   display: flex; flex-direction: column; gap: 10px; padding: 14px;
@@ -246,15 +260,29 @@ html.widget-page, html.widget-page body, html.widget-page #root { background: tr
 /* Windowed mode: the enabled widgets in a grid at the top right of the Helios background. */
 .wh {
   position: absolute; z-index: 1; top: 54px; right: 20px;
-  display: grid; grid-template-columns: repeat(4, 149px); gap: 12px; align-items: start; direction: rtl;
+  display: grid; grid-template-columns: repeat(4, 149px); grid-auto-rows: 149px; grid-auto-flow: dense; gap: 12px; direction: rtl;
 }
 .wh-cell { direction: ltr; }
 .wh-battery, .wh-todo, .wh-notes { grid-column: span 2; }
+.wh-todo, .wh-notes { grid-row: span 2; }
+.wh-cell:has(.ck.wide) { grid-column: span 2; }
 
 /* The card every widget is drawn in (WidgetFrame). */
+/* Frosted glass (WallGlass): the piece of the (pre-blurred) wallpaper behind the surface, under a tint. Behind the
+   content: its parent isolates, the glass sits at z-index -1. */
+.wg { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.wg-wall { position: absolute; background-size: cover; background-position: center; }
+.wg-tint { position: absolute; inset: 0; }
+.wg.light { background: rgba(232, 235, 242, .55); }
+.wg.light .wg-tint { background: rgba(246, 247, 251, .62); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6); }
+.wg.dark { background: rgba(14, 16, 24, .55); }
+.wg.dark .wg-tint { background: rgba(12, 14, 22, .42); }
+.wg.bar { background: rgba(10, 10, 14, .5); }
+.wg.bar .wg-tint { background: rgba(10, 10, 14, .38); }
+
 .wf {
-  position: relative; overflow: hidden;
-  background: linear-gradient(160deg, rgba(36, 36, 40, .92), rgba(20, 20, 23, .92));
+  position: relative; overflow: hidden; isolation: isolate;
+  background: none;
   border: 1px solid rgba(var(--ink), .12); border-radius: 22px;
   box-shadow: inset 0 1px 0 rgba(var(--ink), .08);
   color: var(--text);
@@ -285,8 +313,104 @@ html.widget-page, html.widget-page body, html.widget-page #root { background: tr
 .wf.editing .wf-edit { background: var(--blue); border-color: transparent; }
 @keyframes wf-wobble { from { transform: rotate(-.8deg); } to { transform: rotate(.8deg); } }
 
+/* Clock: ten typographic styles that sit right on the wallpaper (no card), like a lock screen. On hover: ‹ ›,
+   the style's name and the 24 h / 12 h switch. */
+/* Not fully transparent: Windows lets the mouse through fully transparent pixels of a layered window, so a
+   bare widget would never see the pointer (no hover, no ‹ ›). 1 % black is invisible but catches it. */
+.wf.bare { background: rgba(0, 0, 0, .01); box-shadow: none; animation: none; }
+.wf.bare:not(.editing) { border-color: transparent; }
+.ck { font-family: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+.ck-body { position: absolute; inset: 0; overflow: hidden; border-radius: 22px; }
+.ck-face {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  color: #fff; font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, .35), 0 1px 3px rgba(0, 0, 0, .25);
+}
+.ck-ampm { margin-left: 6px; font-size: .24em; font-weight: 500; letter-spacing: 0; opacity: .85; }
+
+/* The clock's own dark glass draws its edge (the widget frame is bare). */
+.ck .wg.dark .wg-tint { border: 1px solid rgba(255, 255, 255, .14); border-radius: 22px; }
+
+/* 1 · Apilado sobre vidrio */
+.ck-gstack { text-shadow: none; }
+.ck-gstack b { font-size: 60px; font-weight: 800; line-height: .84; letter-spacing: -2px; color: #17181d; }
+
+/* 2 · Pantalla de bloqueo */
+.ck-lock { gap: 2px; }
+.ck-lock b { font-size: 78px; font-weight: 300; line-height: .95; letter-spacing: -1px; }
+.ck-lock > span { font-size: 15px; }
+
+/* 3 · Fecha arriba */
+.ck-datetop > span { font-size: 17px; font-weight: 600; opacity: .92; }
+.ck-datetop b { font-size: 84px; font-weight: 600; line-height: .92; letter-spacing: -3px; }
+
+/* 4 · Vidrio oscuro */
+.ck-dglass { flex-direction: row; justify-content: space-between; padding: 0 26px; text-shadow: none; }
+.ck-dglass b { font-size: 56px; font-weight: 500; letter-spacing: -1.5px; }
+.ck-dglass .side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 14px; }
+.ck-dglass .side em { font-style: normal; font-size: 30px; font-weight: 300; line-height: 1; }
+
+/* 5 · Contorno */
+.ck-outline { text-shadow: none; }
+.ck-outline b { font-size: 94px; font-weight: 800; letter-spacing: -2px; color: transparent; -webkit-text-stroke: 2px rgba(255, 255, 255, .95); filter: drop-shadow(0 2px 10px rgba(0, 0, 0, .35)); }
+
+/* 6 · Apilado blanco */
+.ck-wstack b { font-size: 62px; font-weight: 800; line-height: .84; letter-spacing: -2px; }
+.ck-wstack b + b { opacity: .72; }
+
+/* 7 · Partido */
+.ck-split { flex-direction: row; gap: 14px; }
+.ck-split .h { font-size: 80px; font-weight: 700; letter-spacing: -3px; line-height: 1; }
+.ck-split .m { font-size: 80px; font-weight: 200; letter-spacing: -2px; line-height: 1; margin-left: -6px; }
+.ck-split .line { width: 1.5px; height: 76px; background: rgba(255, 255, 255, .6); }
+.ck-split .info { display: flex; flex-direction: column; font-size: 13px; line-height: 1.35; }
+.ck-split .info b { font-size: 15px; font-weight: 600; }
+.ck-split .info small { font-size: 11.5px; opacity: .8; }
+
+/* 8 · Agujas flotantes */
+.ck-hands { width: 132px; height: 132px; filter: drop-shadow(0 3px 10px rgba(0, 0, 0, .45)); }
+.ck-tick, .ck-pin { fill: #fff; }
+.ck-h, .ck-m { stroke: #fff; }
+.ck-s { stroke: #ffb15c; }
+
+/* 9 · Palabras */
+.ck-words { align-items: flex-start; padding: 0 18px; }
+.ck-words p { margin: 0; font-size: 30px; font-weight: 300; line-height: 1.05; letter-spacing: -.5px; }
+.ck-words strong { font-weight: 700; }
+
+/* 10 · Con segundos */
+.ck-secs { gap: 6px; }
+.ck-secs .t { display: flex; align-items: flex-start; }
+.ck-secs b { font-size: 68px; font-weight: 400; line-height: .95; letter-spacing: -1px; }
+.ck-secs sup { font-size: 20px; font-weight: 500; margin: 8px 0 0 6px; opacity: .85; }
+.ck-secs .track { width: 200px; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .25); overflow: hidden; }
+.ck-secs .track span { display: block; height: 100%; background: #fff; transition: width .9s linear; }
+.ck-secs .d { font-size: 13px; opacity: .9; }
+
+/* ‹ ›, the style's name and the format switch: on hover (never in edit mode, where the card is a drag handle). */
+.ck-arrow {
+  position: absolute; top: 50%; z-index: 2; display: grid; place-items: center; width: 22px; height: 22px; margin-top: -11px;
+  border-radius: 50%; background: rgba(30, 30, 36, .82); color: #fff; border: 1px solid rgba(var(--ink), .16);
+  opacity: 0; transition: opacity .15s, background .15s;
+}
+.ck-arrow.prev { left: 5px; }
+.ck-arrow.next { right: 5px; }
+.ck-arrow:hover { background: rgba(60, 60, 68, .95); }
+.ck-foot {
+  position: absolute; left: 50%; bottom: 6px; z-index: 2; transform: translateX(-50%); display: flex; align-items: center; gap: 6px;
+  padding: 2px 3px 2px 9px; border-radius: 999px; background: rgba(20, 20, 26, .78); font-size: 10.5px; color: #d6d7de; white-space: nowrap;
+  opacity: 0; transition: opacity .15s;
+}
+.ck-fmt { font-size: 10px; font-weight: 600; color: #fff; padding: 2px 7px; border-radius: 999px; background: rgba(255, 255, 255, .14); }
+.ck-fmt:hover { background: rgba(255, 255, 255, .26); }
+.ck:hover .ck-arrow, .ck:hover .ck-foot { opacity: 1; }
+.ck-foot.flash { animation: ck-flash 1.6s ease forwards; }
+@keyframes ck-flash { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+.ck:hover .ck-foot.flash { animation: none; opacity: 1; }
+.wf.editing .ck-arrow, .wf.editing .ck-foot { display: none; }
+
 /* Batteries */
-.bw { display: flex; gap: 12px; padding: 14px 16px 12px; }
+.bw { display: flex; align-items: center; gap: 12px; height: 100%; padding: 14px 16px 12px; }
 .bw-slot { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .bw-ring { position: relative; width: 60px; height: 60px; }
 .bw-ring svg { display: block; }
@@ -386,6 +510,26 @@ html.widget-page, html.widget-page body, html.widget-page #root { background: tr
 .wn-note::placeholder { color: var(--faint); }
 .wn-note::-webkit-scrollbar { width: 6px; }
 .wn-note::-webkit-scrollbar-thumb { background: rgba(var(--ink), .16); border-radius: 6px; }
+
+/* Widget arrangements (flyout, edit mode): six thumbnails of the screen's grid. */
+.ly-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ly-tile {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 6px 7px; border-radius: 11px;
+  border: 1px solid rgba(var(--ink), .08); background: rgba(var(--ink), .03); color: var(--text2); font-size: 11.5px;
+  transition: background .15s, border-color .15s, transform .12s;
+}
+.ly-tile:hover { background: rgba(var(--ink), .07); color: var(--text); }
+.ly-tile:active { transform: scale(.97); }
+.ly-tile.on { border-color: rgba(91, 141, 239, .75); background: rgba(91, 141, 239, .14); color: var(--text); }
+.ly-tile span { line-height: 1.2; text-align: center; }
+.ly-thumb { width: 100%; aspect-ratio: 16 / 9; display: block; border-radius: 6px; background: rgba(0, 0, 0, .25); }
+.ly-cell { fill: rgba(var(--ink), .05); }
+.ly-widget { fill: rgba(var(--ink), .78); }
+.ly-tile.on .ly-widget { fill: #8fb3ff; }
+.ly-battery { fill: rgba(var(--ink), .9); }
+.ly-todo, .ly-notes { fill: rgba(var(--ink), .6); }
+.ly-tile.on .ly-todo, .ly-tile.on .ly-notes { fill: #6f9bf5; }
+.ly-hint { font-size: 11px; color: var(--faint); text-align: center; }
 
 /* Gallery card (flyout) */
 .qc-hint { display: block; font-size: 11.5px; color: var(--muted); }
@@ -571,7 +715,6 @@ html.widget-page, html.widget-page body, html.widget-page #root { background: tr
 .pw-btn.shutdown .pw-icon { background: rgba(255, 107, 125, .2); color: #ff8b98; }
 .pw-btn.restart .pw-icon { background: rgba(255, 154, 77, .2); color: var(--sun); }
 .pw-btn.sleep .pw-icon { background: rgba(91, 141, 239, .22); color: var(--blue-text); }
-.pw-hint { text-align: center; font-size: 11px; color: var(--faint); }
 /* Helios version and its update, at the foot of the power card. */
 .pw-update { display: flex; align-items: center; gap: 10px; padding: 9px 4px 0; border-top: 1px solid rgba(var(--ink), .08); }
 .pw-update > span { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
@@ -789,14 +932,31 @@ html.panel-page, html.panel-page body, html.panel-page #root { background: trans
 @property --comet { syntax: "<number>"; inherits: false; initial-value: 0; }
 
 html.splash-page, html.splash-page body, html.splash-page #root { height: 100%; background: transparent; overflow: hidden; }
+/* Transparent while the wallpaper loads (the real desktop shows, never a black screen); the dark veil only when
+   the desktop has no picture (plain colour). */
 .splash {
   position: fixed; inset: 0; display: grid; place-items: center;
-  background: radial-gradient(70% 60% at 50% 45%, #1b1d24 0%, #111318 55%, #0b0c10 100%);
-  transition: opacity .5s ease;
+  background: transparent;
+  transition: opacity .5s ease, background .45s ease;
   cursor: default; user-select: none;
 }
+.splash.veil { background: radial-gradient(70% 60% at 50% 45%, #1b1d24 0%, #111318 55%, #0b0c10 100%); }
 .splash.done { opacity: 0; }
-.splash-center { display: flex; flex-direction: column; align-items: center; gap: 26px; animation: splash-in .5s cubic-bezier(.2, .8, .2, 1) both; }
+/* The desktop wallpaper, heavily blurred (a small copy is enough). Slightly larger than the screen so the blur
+   never shows soft edges; it fades in over the dark veil as soon as it has loaded. */
+.splash-wall {
+  position: absolute; left: -6%; top: -6%; width: 112%; height: 112%; object-fit: cover;
+  filter: blur(46px) saturate(1.25) brightness(.72);
+  opacity: 0; transition: opacity .45s ease;
+  pointer-events: none;
+}
+.splash-wall.shown { opacity: 1; }
+/* A soft darkening in the middle, so the logo and the text read on any wallpaper. */
+.splash-shade {
+  position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(42% 38% at 50% 47%, rgba(8, 9, 12, .42), rgba(8, 9, 12, .14) 70%, rgba(8, 9, 12, .06));
+}
+.splash-center { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 26px; animation: splash-in .5s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes splash-in { from { opacity: 0; transform: scale(.85); } }
 .splash.done .splash-center { transform: scale(1.08); transition: transform .5s ease; }
 

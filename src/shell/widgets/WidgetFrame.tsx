@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type CSSPropert
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../../lib/api";
 import { WIDGET_SIZES, type WidgetKind } from "../../lib/widgets";
+import { WallGlass } from "../WallGlass";
 
 /** Which widget is rendering, and whether it lives in its own desktop window (movable) or inside Helios. */
 export const WidgetContext = createContext<{ kind: WidgetKind; movable: boolean }>({ kind: "battery", movable: false });
@@ -23,15 +24,33 @@ export function useWidgetsEditing() {
  * window, Rust remembers the place), ✕ removes it and ✓ finishes for all. While a frame is shown its window catches
  * the mouse; a widget with nothing to show renders no frame and its window lets every click through.
  */
-export function WidgetFrame({ className = "", children }: { className?: string; children: ReactNode }) {
+export function WidgetFrame({
+  className = "",
+  children,
+  size: sizeOverride,
+  bare = false,
+}: {
+  className?: string;
+  children: ReactNode;
+  /** A size other than the kind's (the clock sizes itself by style). */
+  size?: { w: number; h: number };
+  /** No card: the content sits right on the wallpaper (the clock). */
+  bare?: boolean;
+}) {
   const { kind, movable } = useContext(WidgetContext);
   const editing = useWidgetsEditing() && movable;
-  const size = WIDGET_SIZES[kind];
+  const size = sizeOverride ?? WIDGET_SIZES[kind];
 
   useEffect(() => {
     if (!movable) return;
     api.widgetInteractive(true).catch(() => {});
-    return () => void api.widgetInteractive(false).catch(() => {});
+    // Once more a moment later: a quick unmount / mount (React's dev double mount, hot reload) sends on, off, on,
+    // and when the calls arrive out of order the window was left click-through — the clock never saw the mouse.
+    const again = window.setTimeout(() => api.widgetInteractive(true).catch(() => {}), 400);
+    return () => {
+      clearTimeout(again);
+      api.widgetInteractive(false).catch(() => {});
+    };
   }, [movable]);
 
   const onMouseDown = (e: MouseEvent) => {
@@ -42,10 +61,12 @@ export function WidgetFrame({ className = "", children }: { className?: string; 
 
   return (
     <section
-      className={`wf ${className} ${editing ? "editing" : ""}`}
+      className={`wf ${bare ? "bare" : ""} ${className} ${editing ? "editing" : ""}`}
       style={{ width: size.w, height: size.h }}
       onMouseDown={onMouseDown}
     >
+      {/* Frosted dark glass over the wallpaper (bare widgets — the clock — bring their own look). */}
+      {!bare && <WallGlass tone="dark" live={movable} />}
       {children}
       {movable && editing && (
         <button className="wf-btn wf-remove" title="Quitar widget" aria-label="Quitar widget" onClick={() => api.setWidgetEnabled(kind, false).catch(() => {})}>

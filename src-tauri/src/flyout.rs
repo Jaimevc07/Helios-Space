@@ -48,17 +48,29 @@ pub async fn open_flyout<R: Runtime>(app: AppHandle<R>, window: tauri::Window<R>
 
     let fly = match app.get_webview_window(LABEL) {
         Some(f) => f,
-        None => tauri::WebviewWindowBuilder::new(&app, LABEL, tauri::WebviewUrl::default())
-            .title("Helios")
-            .transparent(true)
-            .decorations(false)
-            .shadow(false)
-            .resizable(false)
-            .skip_taskbar(true)
-            .always_on_top(true)
-            .visible(false)
-            .build()
-            .map_err(e)?,
+        None => {
+            let fly = tauri::WebviewWindowBuilder::new(&app, LABEL, tauri::WebviewUrl::default())
+                .title("Helios")
+                .transparent(true)
+                .decorations(false)
+                .shadow(false)
+                .resizable(false)
+                .skip_taskbar(true)
+                .always_on_top(true)
+                .visible(false)
+                .theme(Some(tauri::Theme::Dark))
+                // A real blur of whatever is behind the card (an app or the wallpaper). "Blur behind", not acrylic:
+                // Windows 11 lays a near-opaque grey over acrylic that cannot be changed, so the card looked solid;
+                // here the page's own tint decides how much shows through.
+                .build()
+                .map_err(e)?;
+            #[cfg(windows)]
+            if let Ok(h) = fly.hwnd() {
+                imp::acrylic(h.0 as isize);
+                imp::round_corners(h.0 as isize);
+            }
+            fly
+        }
     };
     fly.set_position(tauri::PhysicalPosition::new(left, top)).map_err(e)?;
     fly.set_size(tauri::PhysicalSize::new(w as u32, h as u32)).map_err(e)?;
@@ -96,6 +108,14 @@ pub fn close_flyout<R: Runtime>(app: AppHandle<R>) {
     close(&app);
 }
 
+/// Close the card only if it is the `kind` one (e.g. the arrangements card when edit mode ends).
+pub fn close_if<R: Runtime>(app: &AppHandle<R>, kind: &str) {
+    let open = OPEN.lock().unwrap().as_ref().is_some_and(|o| o.kind == kind);
+    if open {
+        close(app);
+    }
+}
+
 pub fn close<R: Runtime>(app: &AppHandle<R>) {
     *OPEN.lock().unwrap() = None;
     if let Some(f) = app.get_webview_window(LABEL) {
@@ -112,6 +132,52 @@ mod imp {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    #[repr(C)]
+    struct AccentPolicy {
+        state: u32,
+        flags: u32,
+        /// AABBGGRR.
+        color: u32,
+        animation: u32,
+    }
+
+    #[repr(C)]
+    struct CompositionData {
+        attribute: u32,
+        data: *mut std::ffi::c_void,
+        size: usize,
+    }
+
+    /// A real blur of whatever is behind the card (an app or the wallpaper), with our own, light tint: the
+    /// classic acrylic accent. Tauri's effects did not do: Windows 11's acrylic lays a near-opaque grey on top
+    /// (the card looked solid) and "blur behind" painted the window black here.
+    /// SetWindowCompositionAttribute is undocumented (not in user32's import library): looked up at run time.
+    pub fn acrylic(raw: isize) {
+        use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+        use windows::core::{s, w};
+        type SetAttr = unsafe extern "system" fn(isize, *mut CompositionData) -> i32;
+        const WCA_ACCENT_POLICY: u32 = 19;
+        const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+        unsafe {
+            let Ok(user32) = GetModuleHandleW(w!("user32.dll")) else { return };
+            let Some(f) = GetProcAddress(user32, s!("SetWindowCompositionAttribute")) else { return };
+            let set: SetAttr = std::mem::transmute(f);
+            let mut policy = AccentPolicy { state: ACCENT_ENABLE_ACRYLICBLURBEHIND, flags: 2, color: 0x3A1A_1612, animation: 0 };
+            let mut data = CompositionData { attribute: WCA_ACCENT_POLICY, data: &mut policy as *mut _ as *mut _, size: std::mem::size_of::<AccentPolicy>() };
+            set(raw, &mut data);
+        }
+    }
+
+    /// Windows 11 rounds the card window's corners (8 px), the blur included; the card's CSS matches them.
+    pub fn round_corners(raw: isize) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
+        let pref = DWMWCP_ROUND;
+        unsafe {
+            let _ = DwmSetWindowAttribute(HWND(raw as *mut _), DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as *const _, std::mem::size_of_val(&pref) as u32);
+        }
+    }
 
     fn inside(p: POINT, (x, y, w, h): (i32, i32, i32, i32)) -> bool {
         p.x >= x && p.x < x + w && p.y >= y && p.y < y + h

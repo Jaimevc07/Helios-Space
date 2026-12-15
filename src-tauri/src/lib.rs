@@ -15,6 +15,7 @@ mod taskbar;
 mod tasks;
 mod tray;
 mod widget;
+mod widget_layout;
 #[cfg(windows)]
 mod wmi;
 
@@ -117,6 +118,10 @@ pub fn run() {
             widget::widgets_editing,
             widget::set_widgets_editing,
             widget::arrange_widgets,
+            widget::set_widget_layout,
+            widget::widget_layouts,
+            widget::clock_style,
+            widget::set_clock_style,
             brightness::brightness,
             brightness::set_brightness,
             status::net_counters,
@@ -157,6 +162,7 @@ pub fn run() {
             tray::tray_icons,
             tray::tray_click,
             splash::shell_ready,
+            splash::splash_wallpaper,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Helios")

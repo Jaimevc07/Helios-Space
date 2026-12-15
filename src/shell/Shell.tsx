@@ -20,10 +20,9 @@ export function Shell({ secondary = false }: { secondary?: boolean }) {
     return () => void un.then((f) => f());
   }, [secondary]);
 
-  // Inside this window: Ctrl+Alt+Q leaves Helios, F11 goes back to desktop mode (Ctrl+Alt+H works everywhere).
+  // Inside this window: F11 goes back to desktop mode (Ctrl+Alt+H works everywhere).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "q") api.quit();
       if (e.key === "F11") {
         e.preventDefault();
         api.toggleDesktopMode();

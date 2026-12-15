@@ -19,61 +19,13 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 pub const LABEL_PREFIX: &str = "widget-";
 
 /// Every widget, in gallery order.
-pub const KINDS: [&str; 8] = ["battery", "sound", "brightness", "internet", "weather", "timer", "todo", "notes"];
+pub const KINDS: [&str; 9] = ["clock", "battery", "sound", "brightness", "internet", "weather", "timer", "todo", "notes"];
 
-/// Card size in CSS px (must match WIDGET_SIZES in src/lib/widgets.ts).
-fn size(kind: &str) -> (f64, f64) {
-    match kind {
-        "battery" => (310.0, 114.0),
-        "todo" | "notes" => (310.0, 220.0),
-        _ => (149.0, 149.0),
-    }
-}
+use crate::widget_layout::{self as wl, Cell, Grid, size};
 
 /// Widgets with a text field: they can take the keyboard.
 fn focusable(kind: &str) -> bool {
     matches!(kind, "todo" | "notes")
-}
-
-const MARGIN: f64 = 20.0;
-const GAP: f64 = 12.0;
-
-/// Width of a layout column: a wide card, or two small ones side by side.
-const COLUMN: f64 = 310.0;
-/// Room kept free at the bottom for the dock (66 tall, 12 from the edge) plus a gap.
-const DOCK_RESERVE: f64 = 90.0;
-
-/// The tidy default arrangement of `kinds` (in gallery order) on a monitor `mw`×`mh` CSS px: columns from the
-/// right edge, under the top bar and above the dock. Small cards pair up two per row; when a card doesn't fit in
-/// the column's height, a new column starts to the left. Returns each widget's place (offset from the monitor's
-/// top-left, CSS px).
-fn arrange(kinds: &[&'static str], mw: f64, mh: f64) -> Vec<(&'static str, Place)> {
-    let top = crate::dock::TOPBAR_HEIGHT + MARGIN;
-    let bottom = mh - DOCK_RESERVE;
-    let mut x = mw - MARGIN - COLUMN;
-    let mut y = top;
-    // A small card waiting for a partner on its right: the row's y.
-    let mut half: Option<f64> = None;
-    let mut out = Vec::new();
-    for &kind in kinds {
-        let (w, h) = size(kind);
-        let small = w < COLUMN;
-        if small && let Some(row) = half.take() {
-            out.push((kind, Place { x: x + COLUMN - w, y: row }));
-            continue;
-        }
-        half = None;
-        if y + h > bottom && y > top {
-            x -= COLUMN + GAP;
-            y = top;
-        }
-        out.push((kind, Place { x, y }));
-        if small {
-            half = Some(y);
-        }
-        y += h + GAP;
-    }
-    out
 }
 
 /// Where a widget sits: offset of its top-left corner from the monitor's, CSS px.
@@ -89,6 +41,20 @@ struct Config {
     enabled: Option<Vec<String>>,
     #[serde(default)]
     places: HashMap<String, Place>,
+    /// The arrangement chosen in edit mode (widget_layout::LAYOUTS). None: a config from before the grid —
+    /// its places are of the old sizes, so the widgets are arranged afresh once.
+    #[serde(default)]
+    layout: Option<String>,
+    /// The clock's style (widget_layout::CLOCK_STYLES); it also decides the clock's size.
+    #[serde(default)]
+    clock_style: Option<String>,
+}
+
+impl Config {
+    fn clock_style(&self) -> &'static str {
+        let s = self.clock_style.as_deref().unwrap_or(wl::DEFAULT_CLOCK_STYLE);
+        wl::CLOCK_STYLES.iter().find(|(id, _)| *id == s).map_or(wl::DEFAULT_CLOCK_STYLE, |(id, _)| id)
+    }
 }
 
 impl Config {
@@ -125,6 +91,7 @@ fn with_config<T>(f: impl FnOnce(&mut Config) -> T) -> T {
                 let _ = std::fs::remove_file(old);
             }
         }
+        wl::set_clock_wide(wl::clock_style_wide(cfg.clock_style()));
         cfg
     });
     f(cfg)
@@ -152,11 +119,35 @@ fn to_screen(kind: &str, p: Place) -> Option<(i32, i32)> {
     Some((mx + (x * s).round() as i32, my + (y * s).round() as i32))
 }
 
-/// Where `kind` goes when it has no saved place: its spot in the tidy arrangement of the enabled widgets.
-fn default_place(kind: &'static str, mw: f64, mh: f64) -> Place {
-    let enabled = with_config(|c| c.enabled());
-    let kinds: Vec<&'static str> = KINDS.into_iter().filter(|k| *k == kind || enabled.contains(k)).collect();
-    arrange(&kinds, mw, mh).into_iter().find(|(k, _)| *k == kind).map(|(_, p)| p).unwrap_or(Place { x: MARGIN, y: MARGIN })
+/// The widgets' monitor as a grid of cells.
+fn grid() -> Option<Grid> {
+    let (_, _, mw, mh, s) = (*MONITOR.lock().unwrap())?;
+    Some(Grid::new(mw as f64 / s, mh as f64 / s, crate::dock::TOPBAR_HEIGHT))
+}
+
+fn place_of(g: Grid, cell: Cell) -> Place {
+    let (x, y) = g.origin(cell);
+    Place { x, y }
+}
+
+/// Where every enabled widget is, on the grid: saved spots kept (snapped), the rest placed with the chosen
+/// arrangement. The result is saved, so the config always has every widget's spot.
+fn resolve_all() -> Option<Vec<(&'static str, Cell)>> {
+    let g = grid()?;
+    let cells = with_config(|c| {
+        let enabled = c.enabled();
+        let cells = match c.layout.clone() {
+            Some(layout) => wl::resolve(&layout, &enabled, |k| c.places.get(k).map(|p| (p.x, p.y)), g),
+            None => {
+                c.layout = Some(wl::DEFAULT_LAYOUT.to_string());
+                wl::arrange(wl::DEFAULT_LAYOUT, &enabled, g)
+            }
+        };
+        c.places = cells.iter().map(|(k, at)| (k.to_string(), place_of(g, *at))).collect();
+        cells
+    });
+    save_config();
+    Some(cells)
 }
 
 fn kind_of(label: &str) -> Option<&'static str> {
@@ -169,6 +160,7 @@ fn kind_of(label: &str) -> Option<&'static str> {
 pub fn ensure<R: Runtime>(app: &AppHandle<R>, monitor: &tauri::Monitor) -> tauri::Result<()> {
     let (p, s) = (monitor.position(), monitor.size());
     *MONITOR.lock().unwrap() = Some((p.x, p.y, s.width as i32, s.height as i32, monitor.scale_factor()));
+    resolve_all();
     let enabled = with_config(|c| c.enabled());
     for kind in KINDS {
         if enabled.contains(&kind) {
@@ -184,14 +176,16 @@ pub fn ensure<R: Runtime>(app: &AppHandle<R>, monitor: &tauri::Monitor) -> tauri
 fn ensure_one<R: Runtime>(app: &AppHandle<R>, kind: &'static str) -> tauri::Result<()> {
     use tauri::{PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
-    let Some((mx, my, mw, mh, scale)) = *MONITOR.lock().unwrap() else { return Ok(()) };
-    let saved = with_config(|c| c.places.get(kind).copied());
-    let place = saved.unwrap_or_else(|| default_place(kind, mw as f64 / scale, mh as f64 / scale));
-    let (x, y) = to_screen(kind, place).unwrap_or((mx, my));
+    let Some((mx, my, _, _, scale)) = *MONITOR.lock().unwrap() else { return Ok(()) };
+    // Its spot on the grid (resolve_all has placed every enabled widget).
+    let place = with_config(|c| c.places.get(kind).copied());
+    let (x, y) = place.and_then(|p| to_screen(kind, p)).unwrap_or((mx, my));
     let (w, h) = size(kind);
 
     let label = format!("{LABEL_PREFIX}{kind}");
-    let win = match app.get_webview_window(&label) {
+    let existing = app.get_webview_window(&label);
+    let created = existing.is_none();
+    let win = match existing {
         Some(w) => w,
         None => WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
             .title(format!("Helios Widget {kind}"))
@@ -211,8 +205,12 @@ fn ensure_one<R: Runtime>(app: &AppHandle<R>, kind: &'static str) -> tauri::Resu
     if !focusable(kind) {
         crate::dock::imp::no_activate(raw);
     }
-    // Click-through until the page shows its card (see `widget_interactive`).
-    crate::dock::imp::click_through(raw, true);
+    // A new window is click-through until its page shows the card (see `widget_interactive`). An existing one
+    // (moved or resized: the clock changing size) keeps what its page said: forcing it here left the clock
+    // deaf to the mouse after a style change, since its page had already reported long before.
+    if created {
+        crate::dock::imp::click_through(raw, true);
+    }
     // Subclassing must happen on the window's own thread.
     app.run_on_main_thread(move || imp::pin_to_desktop(raw))?;
     Ok(())
@@ -243,19 +241,124 @@ pub fn set_widgets_editing<R: Runtime>(app: AppHandle<R>, on: bool) {
     if EDITING.swap(on, Ordering::SeqCst) != on {
         let _ = app.emit("widgets-editing", on);
     }
+    // The arrangements card belongs to edit mode ("Listo" closes it too).
+    if !on {
+        crate::flyout::close_if(&app, "layouts");
+    }
 }
 
-/// "Organizar": forget where the widgets were moved and put them all back in the tidy default arrangement.
+/// Put the widgets back in the chosen arrangement (forgets where they were moved).
 #[tauri::command]
 pub fn arrange_widgets<R: Runtime>(app: AppHandle<R>) {
-    with_config(|c| c.places.clear());
+    let layout = with_config(|c| c.layout.clone()).unwrap_or_else(|| wl::DEFAULT_LAYOUT.into());
+    set_widget_layout(app, layout);
+}
+
+/// Arrange every widget with one of the six arrangements (widget_layout::LAYOUTS); they glide to their spots.
+#[tauri::command]
+pub fn set_widget_layout<R: Runtime>(app: AppHandle<R>, layout: String) {
+    let Some(g) = grid() else { return };
+    let layout = wl::LAYOUTS.iter().find(|(id, _)| *id == layout).map_or(wl::DEFAULT_LAYOUT, |(id, _)| id);
+    let cells = with_config(|c| {
+        let cells = wl::arrange(layout, &c.enabled(), g);
+        c.layout = Some(layout.to_string());
+        c.places = cells.iter().map(|(k, at)| (k.to_string(), place_of(g, *at))).collect();
+        cells
+    });
     save_config();
-    let Some((_, _, mw, mh, s)) = *MONITOR.lock().unwrap() else { return };
-    let enabled = with_config(|c| c.enabled());
-    for (kind, place) in arrange(&enabled, mw as f64 / s, mh as f64 / s) {
-        let (Some(w), Some((x, y))) = (app.get_webview_window(&format!("{LABEL_PREFIX}{kind}")), to_screen(kind, place)) else { continue };
-        let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    #[cfg(windows)]
+    for (kind, at) in cells {
+        let (Some(w), Some((x, y))) = (app.get_webview_window(&format!("{LABEL_PREFIX}{kind}")), to_screen(kind, place_of(g, at))) else { continue };
+        if let Ok(h) = w.hwnd() {
+            imp::glide(h.0 as isize, x, y);
+        }
     }
+    let _ = app.emit("widget-layout", layout);
+}
+
+#[derive(Serialize)]
+pub struct LayoutPreview {
+    id: &'static str,
+    name: &'static str,
+    /// Each enabled widget: (kind, column, row, columns wide, rows tall).
+    items: Vec<(&'static str, i32, i32, i32, i32)>,
+}
+
+#[derive(Serialize)]
+pub struct Layouts {
+    cols: i32,
+    rows: i32,
+    /// The arrangement the widgets are in right now (None: moved by hand).
+    active: Option<String>,
+    layouts: Vec<LayoutPreview>,
+}
+
+/// The six arrangements of the enabled widgets on this screen, for the chooser's thumbnails.
+#[tauri::command]
+pub fn widget_layouts() -> Option<Layouts> {
+    let g = grid()?;
+    let (enabled, current) = with_config(|c| {
+        let enabled = c.enabled();
+        let current: Vec<(&'static str, Cell)> =
+            enabled.iter().filter_map(|&k| c.places.get(k).map(|p| (k, g.nearest(k, p.x, p.y)))).collect();
+        (enabled, current)
+    });
+    // Highlighted only while the widgets really sit that way (moved by hand: none).
+    let active = wl::LAYOUTS.iter().find(|(id, _)| wl::arrange(id, &enabled, g) == current).map(|(id, _)| id.to_string());
+    let layouts = wl::LAYOUTS
+        .iter()
+        .map(|&(id, name)| LayoutPreview {
+            id,
+            name,
+            items: wl::arrange(id, &enabled, g)
+                .into_iter()
+                .map(|(k, at)| {
+                    let (sc, sr) = wl::span(k);
+                    (k, at.c, at.r, sc, sr)
+                })
+                .collect(),
+        })
+        .collect();
+    Some(Layouts { cols: g.cols, rows: g.rows, active, layouts })
+}
+
+/// The clock's style.
+#[tauri::command]
+pub fn clock_style() -> &'static str {
+    with_config(|c| c.clock_style())
+}
+
+/// Change the clock's style. When the size changes (1×1 ↔ 2×1) and the clock no longer fits where it is, it moves
+/// to the nearest free spot — it never pushes the other widgets. Every window hears "clock-style".
+#[tauri::command]
+pub fn set_clock_style<R: Runtime>(app: AppHandle<R>, style: String) -> Result<(), String> {
+    let style = wl::CLOCK_STYLES.iter().find(|(id, _)| *id == style).map(|(id, _)| *id).ok_or("Estilo desconocido")?;
+    let was_wide = with_config(|c| wl::clock_style_wide(c.clock_style()));
+    let wide = wl::clock_style_wide(style);
+    with_config(|c| c.clock_style = Some(style.to_string()));
+    wl::set_clock_wide(wide);
+    if wide != was_wide {
+        if let Some(g) = grid() {
+            with_config(|c| {
+                let Some(p) = c.places.get("clock").copied() else { return };
+                let others: Vec<(&str, Cell)> = c
+                    .enabled()
+                    .into_iter()
+                    .filter(|k| *k != "clock")
+                    .filter_map(|k| c.places.get(k).map(|q| (k, g.nearest(k, q.x, q.y))))
+                    .collect();
+                let at = wl::drop_at("clock", p.x, p.y, &others, g);
+                c.places.insert("clock".into(), place_of(g, at));
+            });
+        }
+    }
+    save_config();
+    #[cfg(windows)]
+    if wide != was_wide && crate::desktop::is_desktop_mode() && app.get_webview_window(&format!("{LABEL_PREFIX}clock")).is_some() {
+        ensure_one(&app, "clock").map_err(|e| e.to_string())?;
+    }
+    let _ = app.emit("clock-style", style);
+    Ok(())
 }
 
 /// The enabled widgets, in gallery order.
@@ -280,6 +383,8 @@ pub async fn set_widget_enabled<R: Runtime>(app: AppHandle<R>, kind: String, on:
     save_config();
     #[cfg(windows)]
     if crate::desktop::is_desktop_mode() {
+        // A widget turned on takes the first free spot of the arrangement; one turned off frees its cells.
+        resolve_all();
         if on {
             ensure_one(&app, kind).map_err(|e| e.to_string())?;
         } else if let Some(w) = app.get_webview_window(&format!("{LABEL_PREFIX}{kind}")) {
@@ -299,8 +404,8 @@ pub fn widget_interactive<R: Runtime>(window: tauri::WebviewWindow<R>, on: bool)
     }
 }
 
-/// Edit mode: move the calling widget with the mouse (call on mouse down). When the button is released the widget
-/// is kept on its monitor and its place is remembered.
+/// Edit mode: move the calling widget with the mouse (call on mouse down). When the button is released it glides
+/// into the nearest grid spot — or, when that one is taken, the nearest free one — and stays there.
 #[tauri::command]
 pub fn widget_drag<R: Runtime>(app: AppHandle<R>, window: tauri::WebviewWindow<R>) {
     #[cfg(windows)]
@@ -311,13 +416,25 @@ pub fn widget_drag<R: Runtime>(app: AppHandle<R>, window: tauri::WebviewWindow<R
         // The move loop runs on the window's thread and returns when the button is released.
         let _ = app.run_on_main_thread(move || {
             let Some((x, y)) = imp::drag(raw) else { return };
-            let Some((mx, my, _, _, s)) = *MONITOR.lock().unwrap() else { return };
-            let wanted = Place { x: (x - mx) as f64 / s, y: (y - my) as f64 / s };
-            if let Some((cx, cy)) = to_screen(kind, wanted) {
-                imp::move_to(raw, cx, cy);
-                let place = Place { x: (cx - mx) as f64 / s, y: (cy - my) as f64 / s };
-                with_config(|c| c.places.insert(kind.to_string(), place));
-                save_config();
+            // MONITOR in its own statement: `grid()` locks it too, and a lock still held here deadlocked the
+            // main thread (Helios froze on the first drop).
+            let monitor = *MONITOR.lock().unwrap();
+            let (Some((mx, my, _, _, s)), Some(g)) = (monitor, grid()) else { return };
+            let (wx, wy) = ((x - mx) as f64 / s, (y - my) as f64 / s);
+            let at = with_config(|c| {
+                let others: Vec<(&str, Cell)> = c
+                    .enabled()
+                    .into_iter()
+                    .filter(|k| *k != kind)
+                    .filter_map(|k| c.places.get(k).map(|p| (k, g.nearest(k, p.x, p.y))))
+                    .collect();
+                let at = wl::drop_at(kind, wx, wy, &others, g);
+                c.places.insert(kind.to_string(), place_of(g, at));
+                at
+            });
+            save_config();
+            if let Some((cx, cy)) = to_screen(kind, place_of(g, at)) {
+                imp::glide(raw, cx, cy);
             }
         });
     }
@@ -383,61 +500,31 @@ mod imp {
         }
     }
 
+    /// Slide the window to (`x`, `y`) physical px in ~170 ms, easing out (snapping into a grid spot, or a new
+    /// arrangement). Runs on its own thread: moving another thread's window is allowed.
+    pub fn glide(raw: isize, x: i32, y: i32) {
+        std::thread::spawn(move || unsafe {
+            let mut r = RECT::default();
+            if GetWindowRect(hwnd(raw), &mut r).is_err() {
+                return move_to(raw, x, y);
+            }
+            let (x0, y0) = (r.left, r.top);
+            const STEPS: i32 = 12;
+            for i in 1..=STEPS {
+                let t = i as f64 / STEPS as f64;
+                let e = 1.0 - (1.0 - t).powi(3);
+                let nx = x0 + ((x - x0) as f64 * e).round() as i32;
+                let ny = y0 + ((y - y0) as f64 * e).round() as i32;
+                let _ = SetWindowPos(hwnd(raw), None, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                std::thread::sleep(std::time::Duration::from_millis(14));
+            }
+            move_to(raw, x, y);
+        });
+    }
+
     pub fn move_to(raw: isize, x: i32, y: i32) {
         unsafe {
             let _ = SetWindowPos(hwnd(raw), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn at(list: &[(&str, Place)], kind: &str) -> (f64, f64) {
-        let p = list.iter().find(|(k, _)| *k == kind).unwrap().1;
-        (p.x, p.y)
-    }
-
-    #[test]
-    fn todos_en_columnas_desde_la_derecha() {
-        // 1536×864 CSS px (1920×1080 at 125 %).
-        let l = arrange(&KINDS, 1536.0, 864.0);
-        let col = 1536.0 - MARGIN - COLUMN; // 1206
-        let top = crate::dock::TOPBAR_HEIGHT + MARGIN; // 54
-        assert_eq!(at(&l, "battery"), (col, top));
-        assert_eq!(at(&l, "sound"), (col, top + 126.0));
-        assert_eq!(at(&l, "brightness"), (col + 161.0, top + 126.0));
-        assert_eq!(at(&l, "internet"), (col, top + 287.0));
-        assert_eq!(at(&l, "weather"), (col + 161.0, top + 287.0));
-        assert_eq!(at(&l, "timer"), (col, top + 448.0));
-        // To-do no longer fits above the dock: next column, at the top, notes under it.
-        assert_eq!(at(&l, "todo"), (col - COLUMN - GAP, top));
-        assert_eq!(at(&l, "notes"), (col - COLUMN - GAP, top + 232.0));
-    }
-
-    #[test]
-    fn sin_huecos_cuando_faltan_widgets() {
-        let l = arrange(&["battery", "sound", "timer", "notes"], 1536.0, 864.0);
-        let col = 1536.0 - MARGIN - COLUMN;
-        // sound and timer pair up in one row; notes right below them.
-        assert_eq!(at(&l, "timer"), (col + 161.0, 54.0 + 126.0));
-        assert_eq!(at(&l, "notes"), (col, 54.0 + 126.0 + 161.0));
-    }
-
-    #[test]
-    fn nada_se_superpone_ni_tapa_el_dock() {
-        for (mw, mh) in [(1536.0, 864.0), (1920.0, 1080.0), (1280.0, 720.0)] {
-            let l = arrange(&KINDS, mw, mh);
-            for (i, (a, pa)) in l.iter().enumerate() {
-                let (wa, ha) = size(a);
-                assert!(pa.y + ha <= mh - DOCK_RESERVE || pa.y == crate::dock::TOPBAR_HEIGHT + MARGIN, "{a} tapa el dock en {mw}x{mh}");
-                for (b, pb) in &l[i + 1..] {
-                    let (wb, hb) = size(b);
-                    let apart = pa.x + wa <= pb.x || pb.x + wb <= pa.x || pa.y + ha <= pb.y || pb.y + hb <= pa.y;
-                    assert!(apart, "{a} y {b} se superponen en {mw}x{mh}");
-                }
-            }
         }
     }
 }

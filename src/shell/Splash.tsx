@@ -19,6 +19,14 @@ const READY_MS = 700;
 export function Splash() {
   const [p, setP] = useState<Progress>({ step: "Preparando escritorio…", progress: 0.05 });
   const [phase, setPhase] = useState<"loading" | "ready" | "done">("loading");
+  // The desktop wallpaper, blurred behind the logo. undefined = still loading (the page is transparent: the real
+  // desktop shows); null = no picture (plain colour background): the dark veil instead.
+  const [wall, setWall] = useState<string | null | undefined>(undefined);
+  const [wallShown, setWallShown] = useState(false);
+
+  useEffect(() => {
+    api.splashWallpaper().then(setWall, () => setWall(null));
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.add("splash-page");
@@ -38,7 +46,11 @@ export function Splash() {
   }, []);
 
   return (
-    <div className={`splash ${phase !== "loading" ? "ready" : ""} ${phase === "done" ? "done" : ""}`}>
+    <div className={`splash ${wall === null ? "veil" : ""} ${phase !== "loading" ? "ready" : ""} ${phase === "done" ? "done" : ""}`}>
+      {wall && (
+        <img className={`splash-wall ${wallShown ? "shown" : ""}`} src={wall} alt="" draggable={false} onLoad={() => setWallShown(true)} />
+      )}
+      <div className="splash-shade" />
       <div className="splash-center">
         <div className="splash-logo" aria-hidden>
           <div className="splash-base" />

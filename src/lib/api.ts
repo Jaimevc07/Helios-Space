@@ -104,7 +104,23 @@ export interface DeviceBattery {
   kind: "audio" | "mouse" | "keyboard" | "input" | "phone" | "other";
 }
 
-export type FlyoutKind = "wifi" | "bluetooth" | "sound" | "battery" | "widgets" | "calendar" | "power" | "tray";
+export type FlyoutKind = "wifi" | "bluetooth" | "sound" | "battery" | "widgets" | "calendar" | "power" | "tray" | "layouts";
+
+/** One of the six widget arrangements, with where each enabled widget lands (grid cells). */
+export interface LayoutPreview {
+  id: string;
+  name: string;
+  /** [kind, column, row, columns wide, rows tall]. */
+  items: [WidgetKind, number, number, number, number][];
+}
+
+export interface WidgetLayouts {
+  cols: number;
+  rows: number;
+  /** The arrangement the widgets are in right now (null: moved by hand). */
+  active: string | null;
+  layouts: LayoutPreview[];
+}
 
 /** A notification area icon (Steam, OneDrive, antivirus…). */
 export interface TrayIcon {
@@ -171,6 +187,14 @@ export const api = {
   setWidgetsEditing: (on: boolean) => invoke<void>("set_widgets_editing", { on }),
   /** Put every widget back in the tidy default arrangement (forgets where they were moved). */
   arrangeWidgets: () => invoke<void>("arrange_widgets"),
+  /** The six arrangements of the enabled widgets on this screen (for the chooser). */
+  widgetLayouts: () => invoke<WidgetLayouts | null>("widget_layouts"),
+  /** Arrange every widget with one of the six arrangements; they glide into place. */
+  setWidgetLayout: (layout: string) => invoke<void>("set_widget_layout", { layout }),
+  /** The clock widget's style (src/lib/clock.ts); every window hears "clock-style" when it changes. */
+  clockStyle: () => invoke<string>("clock_style"),
+  /** Change the clock's style; it may change size (1×1 / 2×1) and move to a free spot. */
+  setClockStyle: (style: string) => invoke<void>("set_clock_style", { style }),
   /** Screen brightness 0–100; null when the screen doesn't allow it (desktop monitors). */
   brightness: () => invoke<number | null>("brightness"),
   setBrightness: (level: number) => invoke<void>("set_brightness", { level }),
@@ -180,6 +204,8 @@ export const api = {
   setVolume: (v: { level?: number; muted?: boolean }) => invoke<void>("set_volume", { level: v.level ?? null, muted: v.muted ?? null }),
   /** This top bar / dock / widget page has painted (the startup screen waits for all of them). */
   shellReady: () => invoke<void>("shell_ready"),
+  /** The desktop wallpaper, small, as a data URL (startup screen, shown blurred); null when there is none. */
+  splashWallpaper: () => invoke<string | null>("splash_wallpaper"),
   /** The notification area icons ("hidden icons"), collected by Helios. */
   trayIcons: () => invoke<TrayIcon[]>("tray_icons"),
   /** Click a notification area icon like Windows does (closes the card first). */

@@ -4,6 +4,7 @@ import { api, type DockApp, type Running, type RunningApp } from "../lib/api";
 import { applyOrder, loadOrder, moveTo, saveOrder } from "../lib/dockOrder";
 import { clickAction, dockLabel } from "../lib/taskSwitch";
 import { ShellIcon } from "./ShellIcon";
+import { WallGlass } from "./WallGlass";
 
 const ICON = 42;
 const DRAG_TYPE = "application/x-helios-dock";
@@ -90,7 +91,8 @@ function useRunning(): Running {
   return running;
 }
 
-export function Dock() {
+/** `glass`: in its own window over the desktop (frosted glass of the wallpaper behind it). */
+export function Dock({ glass = false }: { glass?: boolean }) {
   const [apps, setApps] = useState<DockApp[]>([]);
   const [order, setOrder] = useState<string[]>([]);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -234,6 +236,7 @@ export function Dock() {
 
   return (
     <nav ref={navRef} className={`dock ${menu ? "menu-open" : ""}`} onDragOver={(e) => dragging && e.preventDefault()}>
+      {glass && <WallGlass tone="dark" />}
       {menu && menuWindows.length > 0 && (
         <div ref={menuRef} className="dock-menu" style={{ left: menu.x }} onMouseEnter={stopTimers} onMouseLeave={closeSoon}>
           <div className="dock-menu-head">

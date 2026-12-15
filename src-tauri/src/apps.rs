@@ -109,6 +109,12 @@ pub async fn shell_icon(cache: tauri::State<'_, IconCache>, target: String, size
     Ok(url)
 }
 
+/// A picture file as a small PNG data URL (fits in `size`×`size`), through the shell's thumbnails: any format
+/// Windows can preview (startup screen: the wallpaper).
+pub(crate) fn thumbnail(path: &str, size: u32) -> Result<String, String> {
+    icon::render(path, size, true)
+}
+
 #[cfg(windows)]
 mod icon {
     use base64::Engine;

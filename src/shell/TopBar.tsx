@@ -1,39 +1,31 @@
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, type MouseEvent } from "react";
 import { api, type FlyoutKind } from "../lib/api";
 import { Clock } from "./Clock";
 import { HeliosMark } from "./HeliosMark";
 import { useReportPainted } from "./Splash";
+import { WallGlass } from "./WallGlass";
 import { StatusIcons } from "./StatusIcons";
 import { usePlannerTicker } from "./usePlanner";
 import { useWidgetsEditing } from "./widgets/WidgetFrame";
 
 /**
- * While the desktop widgets are in edit mode: what's going on, "Organizar" (back to the tidy default arrangement)
- * and "Listo" (leave edit mode), centred in the top bar.
+ * While the desktop widgets are in edit mode: what's going on, "Distribución" (the six arrangements) and "Listo"
+ * (leave edit mode), centred in the top bar.
  */
 function WidgetsEditBar() {
   const editing = useWidgetsEditing();
-  const [busy, setBusy] = useState(false);
   if (!editing) return null;
   return (
     <span className="edit-bar">
-      <span className="edit-bar-text">Editando widgets · arrastra para mover</span>
-      <button
-        className="edit-bar-btn"
-        disabled={busy}
-        title="Volver a la distribución predeterminada, ordenada a la derecha"
-        onClick={() => {
-          setBusy(true);
-          api.arrangeWidgets().finally(() => setBusy(false));
-        }}
-      >
+      <span className="edit-bar-text">Editando widgets · arrastra y se acomodan solos</span>
+      <button className="edit-bar-btn" title="Elegir cómo se ordenan los widgets" onClick={card("layouts")}>
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
           <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
           <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
           <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
           <rect x="13.5" y="13.5" width="7" height="7" rx="1.5" />
         </svg>
-        Organizar
+        Distribución
       </button>
       <button className="edit-bar-btn primary" onClick={() => api.setWidgetsEditing(false)}>
         Listo
@@ -62,7 +54,7 @@ export function TopBar() {
         <button className="topbar-btn clock-btn" title="Calendario" onClick={card("calendar")}>
           <Clock />
         </button>
-        <button className="topbar-btn" title="Apagar, reiniciar, suspender… (Ctrl+Alt+Q sale de Helios)" onClick={card("power")}>
+        <button className="topbar-btn" title="Apagar, reiniciar, suspender…" onClick={card("power")}>
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
             <path d="M12 3v8" />
             <path d="M6.3 6.8a8 8 0 1 0 11.4 0" />
@@ -79,5 +71,11 @@ export function TopBarWindow() {
   useEffect(() => {
     document.documentElement.classList.add("topbar-page");
   }, []);
-  return <TopBar />;
+  // Its own window over the wallpaper (Helios reserves this strip, so nothing else is ever behind it): frosted glass.
+  return (
+    <>
+      <WallGlass tone="bar" className="topbar-glass" />
+      <TopBar />
+    </>
+  );
 }

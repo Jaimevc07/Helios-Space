@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, type FlyoutKind, type TrayIcon } from "../lib/api";
+import { api, type FlyoutKind, type LayoutPreview, type TrayIcon, type WidgetLayouts } from "../lib/api";
 import { WIDGET_KINDS, WIDGET_NAMES } from "../lib/widgets";
 import { BluetoothCard } from "./cards/BluetoothCard";
 import { ErrorLine, Toggle, errorText, usePoll } from "./cards/common";
@@ -12,6 +12,7 @@ import { useEnabledWidgets } from "./widgets";
 // ───────────── Widgets gallery ─────────────
 
 const WIDGET_HINTS: Record<(typeof WIDGET_KINDS)[number], string> = {
+  clock: "Diez estilos: analógicos, digitales y en palabras",
   battery: "Portátil y dispositivos Bluetooth",
   sound: "Volumen de la salida de audio",
   brightness: "Solo pantallas que lo permiten",
@@ -65,6 +66,64 @@ function WidgetsCard() {
   );
 }
 
+// ───────────── Widget arrangements ─────────────
+
+/** A thumbnail of the screen's grid with the widgets where this arrangement puts them. */
+function LayoutThumb({ cols, rows, layout }: { cols: number; rows: number; layout: LayoutPreview }) {
+  const cells = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells.push(<rect key={`${c}-${r}`} x={c + 0.12} y={r + 0.12} width={0.76} height={0.76} rx={0.18} className="ly-cell" />);
+  return (
+    <svg viewBox={`-0.1 -0.1 ${cols + 0.2} ${rows + 0.2}`} className="ly-thumb" preserveAspectRatio="xMidYMid meet" aria-hidden>
+      {cells}
+      {layout.items.map(([kind, c, r, w, h]) => (
+        <rect key={kind} x={c + 0.08} y={r + 0.08} width={w - 0.16} height={h - 0.16} rx={0.22} className={`ly-widget ly-${kind}`} />
+      ))}
+    </svg>
+  );
+}
+
+/** Edit mode: the six arrangements, each drawn with the user's own widgets on this screen. */
+function LayoutsCard() {
+  const [data, setData] = useState<WidgetLayouts | null>(null);
+  const [active, setActive] = useState<string | null>(null);
+  useEffect(() => {
+    api.widgetLayouts().then((d) => {
+      setData(d);
+      setActive(d?.active ?? null);
+    }, () => {});
+  }, []);
+  const choose = (id: string) => {
+    setActive(id);
+    api.setWidgetLayout(id).catch(() => {});
+  };
+  return (
+    <div className="qc">
+      <header className="qc-head">
+        <span className="qc-icon">
+          <WidgetsIcon />
+        </span>
+        <span className="qc-title">
+          <b>Distribución</b>
+          <small>Cómo se ordenan tus widgets</small>
+        </span>
+      </header>
+      {data ? (
+        <div className="ly-grid">
+          {data.layouts.map((l) => (
+            <button key={l.id} className={`ly-tile ${active === l.id ? "on" : ""}`} onClick={() => choose(l.id)}>
+              <LayoutThumb cols={data.cols} rows={data.rows} layout={l} />
+              <span>{l.name}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="qc-empty">Los widgets están en la ventana de Helios</p>
+      )}
+      <small className="ly-hint">Al soltar un widget se acomoda solo en el espacio libre más cercano.</small>
+    </div>
+  );
+}
+
 // ───────────── Hidden icons (notification area) ─────────────
 
 const loadTray = () => api.trayIcons();
@@ -108,6 +167,7 @@ function TrayCard() {
 
 const CARDS: Record<FlyoutKind, () => ReactNode> = {
   tray: () => <TrayCard />,
+  layouts: () => <LayoutsCard />,
   widgets: () => <WidgetsCard />,
   wifi: () => <WifiCard />,
   bluetooth: () => <BluetoothCard />,

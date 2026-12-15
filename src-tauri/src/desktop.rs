@@ -211,25 +211,18 @@ mod win {
     }
 
     /// Global shortcuts (no Helios window has the keyboard in desktop mode):
-    /// Ctrl+Alt+Q leaves Helios · Ctrl+Alt+H switches between desktop mode and a normal window.
+    /// Ctrl+Alt+H switches between desktop mode and a normal window. No shortcut quits Helios: that is
+    /// "Salir de Helios" in the power card, or the tray icon's menu.
     pub fn hotkeys<R: Runtime>(app: tauri::AppHandle<R>) {
         std::thread::spawn(move || unsafe {
             let mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-            let quit = RegisterHotKey(None, 1, mods, 'Q' as u32).is_ok();
-            let toggle = RegisterHotKey(None, 2, mods, 'H' as u32).is_ok();
-            if !quit && !toggle {
-                return; // another program owns them
+            if RegisterHotKey(None, 2, mods, 'H' as u32).is_err() {
+                return; // another program owns it
             }
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                if msg.message == WM_HOTKEY {
-                    match msg.wParam.0 {
-                        1 => app.exit(0),
-                        2 => {
-                            super::toggle_desktop_mode(app.clone());
-                        }
-                        _ => {}
-                    }
+                if msg.message == WM_HOTKEY && msg.wParam.0 == 2 {
+                    super::toggle_desktop_mode(app.clone());
                 }
             }
         });
